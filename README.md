@@ -4,19 +4,18 @@ A monorepo containing Python scripts and tools for processing and analyzing Alpa
 
 ## Overview
 
-This repository uses a monorepo structure with [PDM](https://pdm.fming.dev/) (Python Dependency Manager) for workspace management and [just](https://github.com/casey/just) for convenient command execution. The project is organized into apps (applications/scripts) and packages (shared libraries) within the workspace.
+This repository uses a monorepo structure with [PDM](https://pdm.fming.dev/) (Python Dependency Manager) to install dependencies and [just](https://github.com/casey/just) for convenient command execution. The project is organized into apps (applications/scripts) and packages (shared libraries) within the workspace.
 
 ## Requirements
 
 - Python 3.12 or higher
-- [PDM](https://pdm.fming.dev/) - Python Dependency Manager
-- [just](https://github.com/casey/just) command runner (optional, but recommended)
+- [just](https://github.com/casey/just) command runner
 
 ## Installation
 
 ### Prerequisites
 
-1. **Install just** (optional but recommended):
+1. **Install just**:
    ```bash
    # On macOS
    brew install just
@@ -45,15 +44,13 @@ This repository uses a monorepo structure with [PDM](https://pdm.fming.dev/) (Py
    
    **Note**: PDM is installed in the project's virtual environment. The `justfile` automatically uses `./venv/bin/pdm`, so you don't need PDM in your global PATH.
 
-3. **Install dependencies**:
+3. **Install dependencies for all apps and shared packages**:
    ```bash
    just install
    ```
-   
-   Or manually:
-   ```bash
-   ./venv/bin/pdm install
-   ```
+
+   This installs the tax report test dependencies too. Local setup and GitHub
+   Actions use the same versions of PDM and Ruff.
 
 ## Quick Start
 
@@ -72,8 +69,8 @@ just balance AAPL         # Run balance_tracker for a symbol
 just fetch-rates 15-01-2024 20-01-2024 USD/GBP  # Fetch exchange rates
 
 # Alpaca data fetching commands
-pdm run -p apps/fetch-trades python apps/fetch-trades/src/fetch_trades.py --after 2020-07-07 --until 2025-11-24
-pdm run -p apps/fetch-dividends python apps/fetch-dividends/src/fetch_dividends.py --after 2020-07-07 --until 2025-11-24
+./venv/bin/pdm run -p apps/fetch-trades python apps/fetch-trades/src/fetch_trades.py --after 2020-07-07 --until 2025-11-24
+./venv/bin/pdm run -p apps/fetch-dividends python apps/fetch-dividends/src/fetch_dividends.py --after 2020-07-07 --until 2025-11-24
 
 # Development commands
 just install    # Install all dependencies
@@ -88,9 +85,26 @@ You can also run scripts directly with PDM:
 
 ```bash
 # Run tax-report scripts
-pdm run analyze-events
-pdm run balance-tracker AAPL
+./venv/bin/pdm run -p apps/tax-report python apps/tax-report/src/analyze_events.py
+./venv/bin/pdm run -p apps/tax-report python apps/tax-report/src/balance_tracker.py AAPL
 ```
+
+## Testing
+
+Run `just test` to run the pytest suite in `apps/tax-report/tests/`. The
+other apps and shared packages do not have test suites yet.
+
+To check report generation with synthetic trades:
+
+```bash
+just test-analyze
+just test-balance TEST_POS_OPEN
+just test-fiscal-report 2023-24
+```
+
+Both report commands write to `data/trading/alpaca/test/reports/` and
+disable exchange rate lookups. Run the analyser first to create the
+test input. GitHub Actions runs the tests and these report checks.
 
 ## Project Structure
 
@@ -104,7 +118,6 @@ alpaca-scripts/
 │   │   └── pyproject.toml
 │   ├── forex/                # Forex exchange rate tools
 │   │   ├── src/
-│   │   ├── tests/
 │   │   ├── README.md
 │   │   └── pyproject.toml
 │   ├── fetch-trades/         # Fetch trading activities from Alpaca
@@ -116,19 +129,15 @@ alpaca-scripts/
 │       ├── README.md
 │       └── pyproject.toml
 ├── packages/
-│   ├── common/               # Shared libraries
-│   │   ├── src/
-│   │   ├── tests/
+│   ├── common/               # Placeholder for shared code
 │   │   ├── README.md
 │   │   └── pyproject.toml
 │   ├── exchange_rate/        # Exchange rate proxy package
 │   │   ├── src/
-│   │   ├── tests/
 │   │   ├── README.md
 │   │   └── pyproject.toml
 │   └── alpaca-api/           # Alpaca API client package
 │       ├── src/
-│       ├── tests/
 │       ├── README.md
 │       └── pyproject.toml
 ├── config/                   # Configuration files
@@ -149,8 +158,8 @@ Scripts for processing and analyzing trading events from Alpaca taxable activiti
 - `just balance AAPL` - Track position balance for a symbol (replace AAPL with your symbol)
 - `just fiscal-report 2025-26` - Generate capital gains report for a fiscal year
 - `just fiscal-report-all-time` - Generate all-time capital gains report
-- `pdm run -p apps/tax-report dividend-report 2025-26` - Generate dividend report for a fiscal year
-- `pdm run -p apps/tax-report dividend-report` - Generate all-time dividend report
+- `./venv/bin/pdm run -p apps/tax-report dividend-report 2025-26` - Generate dividend report for a fiscal year
+- `./venv/bin/pdm run -p apps/tax-report dividend-report` - Generate all-time dividend report
 - `apps/tax-report/scripts/generate_all_balance_reports.sh <input_file>` - Generate balance reports for all symbols
 
 See [apps/tax-report/README.md](apps/tax-report/README.md) for detailed documentation.
@@ -169,7 +178,7 @@ See [apps/forex/README.md](apps/forex/README.md) for detailed documentation.
 Command-line tool for fetching trading activities (FILL, NC, SPLIT) from Alpaca API. Saves data to timestamped daily folders to avoid overriding existing data.
 
 **Commands:**
-- `pdm run -p apps/fetch-trades python apps/fetch-trades/src/fetch_trades.py [--after DATE] [--until DATE]` - Fetch trading activities
+- `./venv/bin/pdm run -p apps/fetch-trades python apps/fetch-trades/src/fetch_trades.py [--after DATE] [--until DATE]` - Fetch trading activities
 
 See [apps/fetch-trades/README.md](apps/fetch-trades/README.md) for detailed documentation.
 
@@ -178,7 +187,7 @@ See [apps/fetch-trades/README.md](apps/fetch-trades/README.md) for detailed docu
 Command-line tool for fetching dividend activities (DIV) from Alpaca API. Saves data to timestamped daily folders to avoid overriding existing data.
 
 **Commands:**
-- `pdm run -p apps/fetch-dividends python apps/fetch-dividends/src/fetch_dividends.py [--after DATE] [--until DATE]` - Fetch dividend activities
+- `./venv/bin/pdm run -p apps/fetch-dividends python apps/fetch-dividends/src/fetch_dividends.py [--after DATE] [--until DATE]` - Fetch dividend activities
 
 See [apps/fetch-dividends/README.md](apps/fetch-dividends/README.md) for detailed documentation.
 
@@ -204,12 +213,9 @@ See [packages/alpaca-api/README.md](packages/alpaca-api/README.md) for detailed 
 
 ## Workspace Management
 
-This monorepo uses PDM workspaces to manage multiple packages and apps. Key features:
-
-- **Workspace support**: All apps and packages are managed in a single workspace
-- **Shared dependencies**: Common dependencies can be defined at the root level
-- **Local packages**: Apps can reference shared packages using editable installs
-- **Script entry points**: Each app defines its scripts in its `pyproject.toml`
+Each app and package has its own `pyproject.toml` and dependency lockfile.
+`just install` installs each project's dependencies. Apps that use a shared package
+declare a local path dependency.
 
 ### Adding a New App
 
@@ -235,7 +241,8 @@ This monorepo uses PDM workspaces to manage multiple packages and apps. Key feat
 
 3. Add your source code to `apps/my-app/src/`
 
-4. Run `pdm install` to sync the workspace
+4. Run `./venv/bin/pdm lock -p apps/my-app` and commit the lockfile.
+   Add the app to `just install` and the install step in `.github/workflows/ci.yml`.
 
 ### Adding a New Package
 
@@ -262,11 +269,13 @@ This monorepo uses PDM workspaces to manage multiple packages and apps. Key feat
    ```toml
    [project]
    dependencies = [
-       "my-package @ {path = '../../packages/my-package', editable = true}"
+       "my-package @ file:///${PROJECT_ROOT}/../../packages/my-package"
    ]
    ```
 
-5. Run `pdm install` to sync the workspace
+5. Run `./venv/bin/pdm lock -p packages/my-package` and commit the lockfile.
+   Update the app's lockfile, then add the package to `just install` and the
+   install step in `.github/workflows/ci.yml`.
 
 ## License
 

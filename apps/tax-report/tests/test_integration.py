@@ -5,12 +5,8 @@ Tests that events flow correctly from taxable_activities.json -> analyzed -> bal
 """
 
 import json
-import sys
 import tempfile
 from pathlib import Path
-
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from analyze_events import analyze_events
 from balance_tracker import track_balance
@@ -110,7 +106,6 @@ def test_full_pipeline_with_partial_fills():
             assert processed[0]["position_after"] == 20.0
             assert processed[0]["status"] == "opened"
 
-            print("✓ test_full_pipeline_with_partial_fills passed")
         finally:
             Path(temp_analyzed).unlink()
     finally:
@@ -180,15 +175,7 @@ def test_quantity_consistency_check():
                 "Quantities should match between analyzed and processed"
             )
 
-            print("✓ test_quantity_consistency_check passed")
         finally:
             Path(temp_analyzed).unlink()
     finally:
         Path(temp_input).unlink()
-
-
-if __name__ == "__main__":
-    print("Running integration tests...\n")
-    test_full_pipeline_with_partial_fills()
-    test_quantity_consistency_check()
-    print("\n✅ All integration tests passed!")
