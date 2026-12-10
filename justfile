@@ -109,6 +109,14 @@ lint:
     @echo "Linting Python files..."
     ./venv/bin/ruff check apps/ packages/
 
+# Scan locked dependencies for known vulnerabilities (requires osv-scanner).
+audit-dependencies:
+    bash scripts/security-checks.sh dependencies
+
+# Scan the last commit for secrets (requires gitleaks).
+scan-secrets:
+    bash scripts/security-checks.sh secrets
+
 # Format all Python files across all sub-projects
 format:
     @echo "Formatting Python files..."
@@ -137,6 +145,8 @@ help:
     @echo "      just fetch-rates 15-01-2024 20-01-2024 USD/GBP --provider openexchangerates"
     @echo "      just fetch-rates 01-01-2024 31-01-2024 USD/GBP --provider openexchangerates --output data/rates.csv"
     @echo "  just test                 - Run tests"
-    @echo "  just lint                 - Lint all Python files"
+    @echo "  just lint                 - Lint Python code and check for insecure patterns"
+    @echo "  just audit-dependencies   - Scan locked Python dependencies"
+    @echo "  just scan-secrets         - Scan the last commit for secrets"
     @echo "  just format               - Format all Python files"
     @echo "  just info                 - Show workspace information"
