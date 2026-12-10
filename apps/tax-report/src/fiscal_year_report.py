@@ -23,6 +23,8 @@ from analyze_events import analyze_events
 from balance_tracker import (
     apply_splits,
     format_currency,
+    format_datetime,
+    format_number,
     load_name_changes,
     load_splits,
     resolve_symbol,
@@ -154,7 +156,9 @@ def calculate_fy_gains_per_symbol(
         name_changes_file: Optional path to name_changes.json file
 
     Returns:
-        Dictionary mapping symbol -> total profit for FY period
+        Tuple of (gains_by_symbol, gains_by_symbol_gbp, taxable_events_gbp,
+                  fx_metadata, taxable_events_detailed).
+        taxable_events_detailed is a list of dicts with full row data per disposal.
     """
     # Check if input file exists
     input_path = Path(input_file)
@@ -210,6 +214,7 @@ def calculate_fy_gains_per_symbol(
     gains_by_symbol: dict[str, float] = defaultdict(float)
     gains_by_symbol_gbp: dict[str, float] = defaultdict(float)
     taxable_events_gbp: list[TaxableEventGBP] = []
+    taxable_events_detailed: list[dict[str, Any]] = []
 
     # FX statistics / metadata
     fx_metadata: dict[str, Any] = {
@@ -230,6 +235,10 @@ def calculate_fy_gains_per_symbol(
         cost_basis = 0.0
         avg_cost = 0.0
         last_processed_date: str | None = None
+        # Buffer all event rows for this symbol; flush to taxable_events_detailed
+        # if symbol has any FY activity (so report includes pre-FY cost-basis trail)
+        symbol_event_rows: list[dict[str, Any]] = []
+        symbol_has_fy_activity = False
 
         # Process ALL events chronologically (from day 0)
         for event in symbol_events:
@@ -260,9 +269,13 @@ def calculate_fy_gains_per_symbol(
             # Track previous state (after split adjustments)
             prev_cost_basis = cost_basis
 
-            # Initialize profit
+            # Initialize profit and row fields (set in branches; all events in FY get a row)
             profit = None
             is_taxable_event = False
+            status = ""
+            status_icon = ""
+            profit_gbp_row: float | None = None
+            fx_row: GBPConversionInfo | None = None
 
             # Normalize side
             if side in ["sell_short", "sell"]:
@@ -294,6 +307,8 @@ def calculate_fy_gains_per_symbol(
                             avg_cost = abs(cost_basis / position) if position != 0 else 0
 
                         is_taxable_event = True
+                        status = "closed" if position == 0 else "updated"
+                        status_icon = "🔴" if position == 0 else "🔄"
 
                     else:
                         # Covering short and creating long position
@@ -306,6 +321,44 @@ def calculate_fy_gains_per_symbol(
 
                         if in_fy_range:
                             gains_by_symbol[symbol] += short_profit
+                            # FX and detailed record for this disposal (close short)
+                            fx_info_cover: GBPConversionInfo | None = None
+                            profit_gbp_cover = 0.0
+                            if fx_provider:
+                                fx_info_cover = get_gbp_conversion_info(
+                                    transaction_time=transaction_time,
+                                    provider_name=fx_provider,
+                                    from_currency=base_currency,
+                                    to_currency="GBP",
+                                )
+                                if fx_info_cover:
+                                    profit_gbp_cover = fx_info_cover.convert(short_profit)
+                                    gains_by_symbol_gbp[symbol] += profit_gbp_cover
+                                    fx_metadata["dates_used"].add(fx_info_cover.rate_date)
+                                else:
+                                    fx_metadata["all_rates_available"] = False
+                                    fx_metadata["missing_rate_dates"].add(
+                                        transaction_time.split("T")[0]
+                                        if "T" in transaction_time
+                                        else transaction_time[:10]
+                                    )
+                            taxable_events_gbp.append(
+                                TaxableEventGBP(
+                                    symbol=symbol,
+                                    transaction_time=transaction_time,
+                                    profit_original=short_profit,
+                                    profit_gbp=profit_gbp_cover,
+                                    fx=fx_info_cover,
+                                )
+                            )
+
+                        # Set for single end-of-loop row (this event has one row)
+                        if in_fy_range:
+                            profit = short_profit
+                            profit_gbp_row = profit_gbp_cover
+                            fx_row = fx_info_cover
+                        status = "closed"
+                        status_icon = "🔴"
 
                         # Update state for closing short
                         cost_basis = excess_qty * price
@@ -317,12 +370,16 @@ def calculate_fy_gains_per_symbol(
                     cost_basis = qty * price
                     avg_cost = price
                     position = qty
+                    status = "opened"
+                    status_icon = "🟢"
                 else:
                     # Adding to existing long position (not taxable)
                     total_cost = cost_basis + (qty * price)
                     position += qty
                     cost_basis = total_cost
                     avg_cost = cost_basis / position if position > 0 else 0
+                    status = "updated"
+                    status_icon = "🔄"
 
             elif side == "sell":
                 # Selling: handle reducing long positions and creating short positions
@@ -339,6 +396,8 @@ def calculate_fy_gains_per_symbol(
                         avg_cost = cost_basis / position if position > 0 else 0
 
                         is_taxable_event = True
+                        status = "updated"
+                        status_icon = "🔄"
 
                     elif qty == position:
                         # Full sale (TAXABLE EVENT)
@@ -350,6 +409,8 @@ def calculate_fy_gains_per_symbol(
                         avg_cost = 0
 
                         is_taxable_event = True
+                        status = "closed"
+                        status_icon = "🔴"
 
                     else:
                         # Selling more than position (creates short)
@@ -362,6 +423,45 @@ def calculate_fy_gains_per_symbol(
 
                         if in_fy_range:
                             gains_by_symbol[symbol] += long_profit
+                            # FX and detailed record for this disposal (close long)
+                            fx_info_sell: GBPConversionInfo | None = None
+                            profit_gbp_sell = 0.0
+                            if fx_provider:
+                                fx_info_sell = get_gbp_conversion_info(
+                                    transaction_time=transaction_time,
+                                    provider_name=fx_provider,
+                                    from_currency=base_currency,
+                                    to_currency="GBP",
+                                )
+                                if fx_info_sell:
+                                    profit_gbp_sell = fx_info_sell.convert(long_profit)
+                                    gains_by_symbol_gbp[symbol] += profit_gbp_sell
+                                    fx_metadata["dates_used"].add(fx_info_sell.rate_date)
+                                else:
+                                    fx_metadata["all_rates_available"] = False
+                                    fx_metadata["missing_rate_dates"].add(
+                                        transaction_time.split("T")[0]
+                                        if "T" in transaction_time
+                                        else transaction_time[:10]
+                                    )
+                            taxable_events_gbp.append(
+                                TaxableEventGBP(
+                                    symbol=symbol,
+                                    transaction_time=transaction_time,
+                                    profit_original=long_profit,
+                                    profit_gbp=profit_gbp_sell,
+                                    fx=fx_info_sell,
+                                )
+                            )
+
+                        # Set for single end-of-loop row
+                        # (this event = close long + open short; one row)
+                        if in_fy_range:
+                            profit = long_profit
+                            profit_gbp_row = profit_gbp_sell
+                            fx_row = fx_info_sell
+                        status = "closed"
+                        status_icon = "🔴"
 
                         # Open short position with excess
                         short_proceeds = excess_qty * price
@@ -375,12 +475,16 @@ def calculate_fy_gains_per_symbol(
                     cost_basis = -short_proceeds
                     position = -qty
                     avg_cost = price
+                    status = "opened"
+                    status_icon = "🟢"
                 else:
                     # We have a short position - increasing the short (not taxable)
                     additional_proceeds = qty * price
                     cost_basis -= additional_proceeds
                     position -= qty
                     avg_cost = abs(cost_basis / position) if position != 0 else 0
+                    status = "updated"
+                    status_icon = "🔄"
 
             # Count profit if this is a taxable event within FY range
             if is_taxable_event and profit is not None and in_fy_range:
@@ -417,12 +521,55 @@ def calculate_fy_gains_per_symbol(
                         fx=fx_info,
                     )
                 )
+                profit_gbp_row = profit_gbp
+                fx_row = fx_info
+
+            # Buffer one row per event (all operations); flush later if symbol has FY activity
+            if in_fy_range:
+                symbol_has_fy_activity = True
+            event_cost_basis = qty * price
+            symbol_event_rows.append(
+                {
+                    "symbol": symbol,
+                    "transaction_time": transaction_time,
+                    "side": side,
+                    "qty": qty,
+                    "price": price,
+                    "event_cost_basis": event_cost_basis,
+                    "profit": profit,
+                    "profit_gbp": profit_gbp_row,
+                    "fx": fx_row,
+                    "status": status,
+                    "position_after": position,
+                    "avg_cost_after": avg_cost,
+                    "status_icon": status_icon,
+                }
+            )
+
+        # If symbol had any FY activity, add all its rows up to fy_end (pre-FY + in-FY)
+        if symbol_has_fy_activity:
+            if fy_end is None:
+                taxable_events_detailed.extend(symbol_event_rows)
+            else:
+                for row in symbol_event_rows:
+                    try:
+                        dt = datetime.fromisoformat(row["transaction_time"].replace("Z", "+00:00"))
+                    except (ValueError, AttributeError):
+                        dt = None
+                    if dt is None or dt <= fy_end:
+                        taxable_events_detailed.append(row)
 
     # Convert sets to sorted lists for JSON-serialisable metadata
     fx_metadata["dates_used"] = sorted(fx_metadata["dates_used"])
     fx_metadata["missing_rate_dates"] = sorted(fx_metadata["missing_rate_dates"])
 
-    return dict(gains_by_symbol), dict(gains_by_symbol_gbp), taxable_events_gbp, fx_metadata
+    return (
+        dict(gains_by_symbol),
+        dict(gains_by_symbol_gbp),
+        taxable_events_gbp,
+        fx_metadata,
+        taxable_events_detailed,
+    )
 
 
 def generate_text_report(
@@ -611,6 +758,240 @@ def generate_csv_report(
     print(f"CSV report written to {output_file}")
 
 
+def generate_disposals_report(
+    fy_string: str,
+    fy_start: datetime,
+    fy_end: datetime,
+    taxable_events_detailed: list[dict[str, Any]],
+    fx_metadata: dict[str, Any],
+    output_file: str,
+) -> None:
+    """
+    Generate a chronological report of all operations in FY (buys, sells, shorts)
+    with accumulated gains on disposals, in the same table format as balance_tracker.
+    """
+    output_path = Path(output_file)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Sort by transaction_time for global chronological order
+    sorted_events = sorted(
+        taxable_events_detailed,
+        key=lambda e: e.get("transaction_time", ""),
+    )
+
+    # Totals and disposals count only FY events (pre-FY rows are for cost-basis trail)
+    total_profit_usd = sum(
+        e.get("profit", 0) or 0
+        for e in sorted_events
+        if is_event_in_fy_range(e.get("transaction_time", ""), fy_start, fy_end)
+    )
+    total_profit_gbp = sum(
+        e.get("profit_gbp", 0.0) or 0.0
+        for e in sorted_events
+        if is_event_in_fy_range(e.get("transaction_time", ""), fy_start, fy_end)
+    )
+    num_disposals_fy = sum(
+        1
+        for e in sorted_events
+        if e.get("profit") is not None
+        and is_event_in_fy_range(e.get("transaction_time", ""), fy_start, fy_end)
+    )
+
+    with open(output_file, "w") as f:
+        f.write("=" * 80 + "\n")
+        f.write(
+            f"UK FY {fy_string} Capital Gains – All Operations (Chronological)\n"
+            f"Period: {fy_start.strftime('%B %d, %Y')} to {fy_end.strftime('%B %d, %Y')}\n"
+        )
+        f.write("=" * 80 + "\n\n")
+        if fx_metadata.get("provider"):
+            f.write(
+                f"FX Provider: {fx_metadata['provider']} "
+                f"(converting {fx_metadata.get('base_currency', 'USD')} "
+                f"to {fx_metadata.get('target_currency', 'GBP')} "
+                "using per-day spot rates)\n"
+            )
+        f.write(f"Total Operations: {len(sorted_events)} (Disposals: {num_disposals_fy})\n")
+        f.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
+
+        # Table header (same column layout as balance_tracker GBP report)
+        header_gbp = (
+            f"{'Date/Time':<20} {'Symbol':<10} {'Side':<10} {'Qty':<12} {'Price':<12} "
+            f"{'Cost Basis (USD)':<18} {'Cost Basis (GBP)':<18} "
+            f"{'Status/Icon':<12} {'Type':<6} {'Position':<12} "
+            f"{'Avg Cost':<12} {'Profit (USD)':<15} {'Profit (GBP)':<15} "
+            f"{'Acc. Gains (USD)':<18} {'Acc. Gains (GBP)':<18} "
+            f"{'FX Rate (USD→GBP)':<18}\n"
+        )
+        table_width = len(header_gbp.rstrip("\n"))
+        f.write("-" * table_width + "\n")
+        f.write(header_gbp)
+        f.write("-" * table_width + "\n")
+
+        running_accum_usd = 0.0
+        running_accum_gbp = 0.0
+
+        for pe in sorted_events:
+            date_time = format_datetime(pe["transaction_time"])
+            symbol = pe["symbol"]
+            side = pe["side"].upper()
+            qty = pe["qty"]
+            price = pe["price"]
+            event_cost_basis = pe.get("event_cost_basis", pe["qty"] * pe["price"])
+            profit = pe.get("profit")
+            profit_gbp_val = pe.get("profit_gbp")
+            fx_info = pe.get("fx")
+            status = pe.get("status", "")
+            status_icon = pe.get("status_icon", "")
+            position_after = pe.get("position_after", 0)
+            avg_cost_after = pe.get("avg_cost_after", 0)
+
+            qty_str = format_number(qty)
+            price_str = format_currency(price)
+            cost_basis_usd_str = format_currency(event_cost_basis)
+            position_str = format_number(position_after) if position_after != 0 else "0"
+            avg_cost_str = format_currency(avg_cost_after) if avg_cost_after != 0 else "-"
+
+            if position_after > 0:
+                position_type = "LONG"
+            elif position_after < 0:
+                position_type = "SHORT"
+            else:
+                position_type = "-"
+
+            profit_str = format_currency(profit) if profit is not None else "-"
+            if profit_gbp_val is not None:
+                profit_gbp_str = f"£{profit_gbp_val:,.2f}"
+            else:
+                profit_gbp_str = "-"
+
+            # Acc. Gains only increase for FY disposals (pre-FY rows are for cost-basis trail)
+            pe_in_fy = is_event_in_fy_range(pe.get("transaction_time", ""), fy_start, fy_end)
+            if profit is not None and pe_in_fy:
+                running_accum_usd += profit
+            accumulated_gains_usd_str = format_currency(running_accum_usd)
+            if profit_gbp_val is not None and pe_in_fy:
+                running_accum_gbp += profit_gbp_val
+            accumulated_gains_gbp_str = f"£{running_accum_gbp:,.2f}"
+
+            if fx_info is not None and hasattr(fx_info, "convert"):
+                cost_basis_gbp = fx_info.convert(float(event_cost_basis))
+                cost_basis_gbp_str = f"£{cost_basis_gbp:,.2f}"
+            else:
+                cost_basis_gbp_str = "-"
+            rate_val = getattr(fx_info, "rate", None) if fx_info else None
+            rate_str = f"{rate_val:.6f}" if rate_val is not None else "-"
+
+            row = (
+                f"{date_time:<20} {symbol:<10} {side:<10} {qty_str:<12} {price_str:<12} "
+                f"{cost_basis_usd_str:<18} {cost_basis_gbp_str:<18} "
+                f"{status_icon} {status:<9} {position_type:<6} "
+                f"{position_str:<12} {avg_cost_str:<12} {profit_str:<15} "
+                f"{profit_gbp_str:<15} {accumulated_gains_usd_str:<18} "
+                f"{accumulated_gains_gbp_str:<18} {rate_str:<18}\n"
+            )
+            f.write(row)
+
+        f.write("-" * table_width + "\n\n")
+        f.write("Summary:\n")
+        f.write("-" * 80 + "\n")
+        f.write(f"Total Profit/Loss (USD): {format_currency(total_profit_usd)}\n")
+        f.write(f"Total Profit/Loss (GBP): £{total_profit_gbp:,.2f}\n")
+        f.write(f"Total Operations: {len(sorted_events)} (Disposals: {num_disposals_fy})\n")
+        f.write("-" * 80 + "\n")
+
+    # Printable version (same content, fewer columns for printing)
+    printable_path = Path(output_file)
+    printable_file = printable_path.parent / (
+        printable_path.stem + "_printable" + printable_path.suffix
+    )
+    with open(printable_file, "w") as f:
+        f.write("=" * 80 + "\n")
+        f.write(
+            f"UK FY {fy_string} Capital Gains – All Operations (Chronological)\n"
+            f"Period: {fy_start.strftime('%B %d, %Y')} to {fy_end.strftime('%B %d, %Y')}\n"
+        )
+        f.write("=" * 80 + "\n\n")
+        if fx_metadata.get("provider"):
+            f.write(
+                f"FX Provider: {fx_metadata['provider']} "
+                f"(converting {fx_metadata.get('base_currency', 'USD')} "
+                f"to {fx_metadata.get('target_currency', 'GBP')} "
+                "using per-day spot rates)\n"
+            )
+        f.write(f"Total Operations: {len(sorted_events)} (Disposals: {num_disposals_fy})\n")
+        f.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
+
+        header_printable = (
+            f"{'Date/Time':<20} {'Symbol':<10} {'Side':<10} {'Qty':<12} {'Price':<12} "
+            f"{'Cost Basis (USD)':<18} {'Cost Basis (GBP)':<18} "
+            f"{'Avg Cost':<12} {'Profit (USD)':<15} {'Profit (GBP)':<15} "
+            f"{'Acc. Gains (USD)':<18} {'Acc. Gains (GBP)':<18} "
+            f"{'FX Rate (USD→GBP)':<18}\n"
+        )
+        table_width_printable = len(header_printable.rstrip("\n"))
+        f.write("-" * table_width_printable + "\n")
+        f.write(header_printable)
+        f.write("-" * table_width_printable + "\n")
+
+        running_accum_usd_p = 0.0
+        running_accum_gbp_p = 0.0
+        for pe in sorted_events:
+            date_time = format_datetime(pe["transaction_time"])
+            symbol = pe["symbol"]
+            side = pe["side"].upper()
+            qty = pe["qty"]
+            price = pe["price"]
+            event_cost_basis = pe.get("event_cost_basis", pe["qty"] * pe["price"])
+            profit = pe.get("profit")
+            profit_gbp_val = pe.get("profit_gbp")
+            fx_info = pe.get("fx")
+            avg_cost_after = pe.get("avg_cost_after", 0)
+
+            qty_str = format_number(qty)
+            price_str = format_currency(price)
+            cost_basis_usd_str = format_currency(event_cost_basis)
+            avg_cost_str = format_currency(avg_cost_after) if avg_cost_after != 0 else "-"
+            profit_str = format_currency(profit) if profit is not None else "-"
+            if profit_gbp_val is not None:
+                profit_gbp_str = f"£{profit_gbp_val:,.2f}"
+            else:
+                profit_gbp_str = "-"
+            pe_in_fy = is_event_in_fy_range(pe.get("transaction_time", ""), fy_start, fy_end)
+            if profit is not None and pe_in_fy:
+                running_accum_usd_p += profit
+            accumulated_gains_usd_str = format_currency(running_accum_usd_p)
+            if profit_gbp_val is not None and pe_in_fy:
+                running_accum_gbp_p += profit_gbp_val
+            accumulated_gains_gbp_str = f"£{running_accum_gbp_p:,.2f}"
+            if fx_info is not None and hasattr(fx_info, "convert"):
+                cost_basis_gbp = fx_info.convert(float(event_cost_basis))
+                cost_basis_gbp_str = f"£{cost_basis_gbp:,.2f}"
+            else:
+                cost_basis_gbp_str = "-"
+            rate_val = getattr(fx_info, "rate", None) if fx_info else None
+            rate_str = f"{rate_val:.6f}" if rate_val is not None else "-"
+            row_printable = (
+                f"{date_time:<20} {symbol:<10} {side:<10} {qty_str:<12} {price_str:<12} "
+                f"{cost_basis_usd_str:<18} {cost_basis_gbp_str:<18} "
+                f"{avg_cost_str:<12} {profit_str:<15} {profit_gbp_str:<15} "
+                f"{accumulated_gains_usd_str:<18} {accumulated_gains_gbp_str:<18} "
+                f"{rate_str:<18}\n"
+            )
+            f.write(row_printable)
+
+        f.write("-" * table_width_printable + "\n\n")
+        f.write("Summary:\n")
+        f.write("-" * 80 + "\n")
+        f.write(f"Total Profit/Loss (USD): {format_currency(total_profit_usd)}\n")
+        f.write(f"Total Profit/Loss (GBP): £{total_profit_gbp:,.2f}\n")
+        f.write(f"Total Operations: {len(sorted_events)} (Disposals: {num_disposals_fy})\n")
+        f.write("-" * 80 + "\n")
+
+    print(f"All-operations report written to {output_file}")
+    print(f"Printable report (narrower) written to {printable_file}")
+
+
 def main():
     """Main function."""
     parser = argparse.ArgumentParser(
@@ -733,16 +1114,20 @@ def main():
 
     # Calculate FY gains
     try:
-        gains_by_symbol, gains_by_symbol_gbp, _taxable_events_gbp, fx_metadata = (
-            calculate_fy_gains_per_symbol(
-                fy_start,
-                fy_end,
-                str(input_file),
-                splits_file,
-                name_changes_file,
-                fx_provider=resolved_fx_provider,
-                base_currency="USD",
-            )
+        (
+            gains_by_symbol,
+            gains_by_symbol_gbp,
+            _taxable_events_gbp,
+            fx_metadata,
+            taxable_events_detailed,
+        ) = calculate_fy_gains_per_symbol(
+            fy_start,
+            fy_end,
+            str(input_file),
+            splits_file,
+            name_changes_file,
+            fx_provider=resolved_fx_provider,
+            base_currency="USD",
         )
     except FileNotFoundError as e:
         print(str(e), file=sys.stderr)
@@ -802,6 +1187,7 @@ def main():
     gbp_json_file = None
     gbp_csv_file = None
 
+    disposals_report_file = None
     if can_generate_gbp and all_rates_available:
         gbp_text_file = output_dir / f"{base_filename}.USD-GBP.txt"
         gbp_json_file = output_dir / f"{base_filename}.USD-GBP.json"
@@ -830,6 +1216,21 @@ def main():
             gains_by_symbol_gbp,
             str(gbp_csv_file),
         )
+
+        # Chronological disposals report (one row per disposal, Acc. Gains,
+        # same format as balance reports)
+        if fy_string and taxable_events_detailed:
+            disposals_report_file = output_dir / (
+                f"FY_{fy_string}_capital_gains_disposals.USD-GBP.txt"
+            )
+            generate_disposals_report(
+                fy_string,
+                fy_start,
+                fy_end,
+                taxable_events_detailed,
+                fx_metadata,
+                str(disposals_report_file),
+            )
     elif can_generate_gbp and not all_rates_available:
         # Informative warning: we had some GBP data but FX coverage is incomplete,
         # so we intentionally skip writing USD-GBP reports.
@@ -859,6 +1260,8 @@ def main():
         print(f"  - {gbp_text_file}")
         print(f"  - {gbp_json_file}")
         print(f"  - {gbp_csv_file}")
+    if disposals_report_file:
+        print(f"  - {disposals_report_file}")
 
 
 if __name__ == "__main__":
