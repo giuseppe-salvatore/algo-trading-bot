@@ -1308,11 +1308,9 @@ def main():
     # Resolve FX provider with same precedence as fiscal_year_report
     env_fx_provider = os.getenv("TAX_REPORT_FX_PROVIDER")
     if args.fx_provider is not None:
-        # Handle empty string from CLI as explicit None (disable GBP conversion)
-        resolved_fx_provider = args.fx_provider.strip() if args.fx_provider.strip() else None
-    elif env_fx_provider:
-        # Handle empty string from env var as explicit None
-        resolved_fx_provider = env_fx_provider.strip() if env_fx_provider.strip() else None
+        resolved_fx_provider = args.fx_provider.strip() or None
+    elif env_fx_provider is not None:
+        resolved_fx_provider = env_fx_provider.strip() or None
     else:
         resolved_fx_provider = get_default_provider()
 

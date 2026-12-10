@@ -263,6 +263,7 @@ You can also use the scripts directly with test data:
 - `TEST_DECIMAL_CLOSE` combines fractional partial fills and sells the full position.
 - `TEST_DECIMAL_SPLIT` covers a short after a reverse split with a fractional quantity.
 - `TEST_DECIMAL_REMAINDER` sells most of a long position and keeps the genuine small balance.
+- `TEST_FY_TRAIL` includes reversals on both sides of the tax year boundary and timestamps without a timezone.
 
 ## Notes
 

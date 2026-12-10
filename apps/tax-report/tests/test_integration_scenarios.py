@@ -281,17 +281,20 @@ def test_decimal_positions_in_both_reports():
             None, None, str(input_file), splits, name_changes
         )
 
-        for symbol, (position, status, profit, num_events) in scenarios.items():
+        for symbol, (position, status, profit, num_balance_rows) in scenarios.items():
             balance_rows, _, _ = track_balance(symbol, str(input_file), splits, name_changes)
             fiscal_rows = [row for row in rows if row["symbol"] == symbol]
 
-            assert len(balance_rows) == num_events, symbol
+            assert len(balance_rows) == num_balance_rows, symbol
             assert len(fiscal_rows) == 2, symbol
             for row in (balance_rows[-1], fiscal_rows[-1]):
                 assert row["position_after"] == position, symbol
                 assert row["status"] == status, symbol
                 assert row["profit"] == profit, symbol
             assert gains[symbol] == profit, symbol
+            if symbol == "TEST_DECIMAL_SPLIT":
+                split_row = next(row for row in balance_rows if row["status"] == "split")
+                assert split_row["position_after"] == -5.123456789
 
         assert (
             next(row for row in analyzed if row["symbol"] == "TEST_DECIMAL_CLOSE")["qty"] == "0.3"
