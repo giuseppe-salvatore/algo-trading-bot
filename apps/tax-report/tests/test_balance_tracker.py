@@ -4,12 +4,8 @@ Tests for balance_tracker.py
 """
 
 import json
-import sys
 import tempfile
 from pathlib import Path
-
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from balance_tracker import track_balance
 
@@ -71,8 +67,6 @@ def test_long_to_short_conversion():
 
         Path(f.name).unlink()
 
-    print("✓ test_long_to_short_conversion passed")
-
 
 def test_short_to_long_conversion():
     """Test that SHORT->LONG conversion splits into two events."""
@@ -123,8 +117,6 @@ def test_short_to_long_conversion():
         assert processed[2]["profit"] is None
 
         Path(f.name).unlink()
-
-    print("✓ test_short_to_long_conversion passed")
 
 
 def test_quantity_verification():
@@ -177,8 +169,6 @@ def test_quantity_verification():
 
         Path(f.name).unlink()
 
-    print("✓ test_quantity_verification passed")
-
 
 def test_cum_qty_handling():
     """Test that cum_qty from analyze_events is correctly used."""
@@ -206,8 +196,6 @@ def test_cum_qty_handling():
         assert processed[0]["position_after"] == 20.0
 
         Path(f.name).unlink()
-
-    print("✓ test_cum_qty_handling passed")
 
 
 def test_pos_open():
@@ -255,8 +243,6 @@ def test_pos_open():
         assert processed[-1]["status"] != "closed"  # Position should still be open
 
         Path(f.name).unlink()
-
-    print("✓ test_pos_open passed")
 
 
 def test_forward_split():
@@ -326,8 +312,6 @@ def test_forward_split():
 
             Path(f.name).unlink()
             Path(s.name).unlink()
-
-    print("✓ test_forward_split passed")
 
 
 def test_backward_split():
@@ -400,8 +384,6 @@ def test_backward_split():
             Path(f.name).unlink()
             Path(s.name).unlink()
 
-    print("✓ test_backward_split passed")
-
 
 def test_short_only():
     """Test scenario: Short-only positions (TEST_SHORT)."""
@@ -453,8 +435,6 @@ def test_short_only():
 
         Path(f.name).unlink()
 
-    print("✓ test_short_only passed")
-
 
 def test_reverse_long():
     """Test scenario: Long-to-short reversal (TEST_REVERSE_LONG)."""
@@ -502,8 +482,6 @@ def test_reverse_long():
 
         Path(f.name).unlink()
 
-    print("✓ test_reverse_long passed")
-
 
 def test_reverse_short():
     """Test scenario: Short-to-long reversal (TEST_REVERSE_SHORT)."""
@@ -549,8 +527,6 @@ def test_reverse_short():
         assert processed[2]["position_after"] == 5.0
 
         Path(f.name).unlink()
-
-    print("✓ test_reverse_short passed")
 
 
 def test_symbol_name_change():
@@ -658,21 +634,3 @@ def test_symbol_name_change():
 
             Path(f.name).unlink()
             Path(n.name).unlink()
-
-    print("✓ test_symbol_name_change passed")
-
-
-if __name__ == "__main__":
-    print("Running tests for balance_tracker.py...\n")
-    test_long_to_short_conversion()
-    test_short_to_long_conversion()
-    test_quantity_verification()
-    test_cum_qty_handling()
-    test_pos_open()
-    test_forward_split()
-    test_backward_split()
-    test_short_only()
-    test_reverse_long()
-    test_reverse_short()
-    test_symbol_name_change()
-    print("\n✅ All tests passed!")

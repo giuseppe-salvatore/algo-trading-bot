@@ -3,12 +3,6 @@
 Tests for analyze_events.py
 """
 
-import sys
-from pathlib import Path
-
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-
 from analyze_events import is_partial_fill, reconcile_events
 
 
@@ -70,7 +64,6 @@ def test_reconcile_same_price_with_partial_fills():
     assert result["price"] == "318.03"
     assert result["type"] == "fill"
     assert result["order_status"] == "filled"
-    print("✓ test_reconcile_same_price_with_partial_fills passed")
 
 
 def test_reconcile_different_prices():
@@ -107,7 +100,6 @@ def test_reconcile_different_prices():
     assert float(result["cum_qty"]) == 20.0
     assert float(result["price"]) == 105.0
     assert result["type"] == "fill"
-    print("✓ test_reconcile_different_prices passed")
 
 
 def test_reconcile_single_event():
@@ -129,7 +121,6 @@ def test_reconcile_single_event():
     result = reconcile_events(events)
 
     assert result == events[0]
-    print("✓ test_reconcile_single_event passed")
 
 
 def test_is_partial_fill():
@@ -142,8 +133,6 @@ def test_is_partial_fill():
 
     fill_event = {"type": "fill", "order_status": "filled"}
     assert not is_partial_fill(fill_event)
-
-    print("✓ test_is_partial_fill passed")
 
 
 def test_reconcile_no_fill_event():
@@ -181,7 +170,6 @@ def test_reconcile_no_fill_event():
     assert float(result["cum_qty"]) == 20.0
     assert result["type"] == "fill"
     assert result["order_status"] == "filled"
-    print("✓ test_reconcile_no_fill_event passed")
 
 
 def test_partial_fill_realistic():
@@ -256,7 +244,6 @@ def test_partial_fill_realistic():
         # Weighted average price: (5*50 + 5*51 + 10*52) / 20 = 51.25
         assert abs(float(analyzed_event["price"]) - 51.25) < 0.01
 
-        print("✓ test_partial_fill_realistic passed")
     finally:
         Path(temp_input).unlink()
 
@@ -312,7 +299,6 @@ def test_partial_fills_with_incorrect_cum_qty():
     assert result["type"] == "fill"
     assert result["order_status"] == "filled"
     assert result["leaves_qty"] == "0"
-    print("✓ test_partial_fills_with_incorrect_cum_qty passed")
 
 
 def test_partial_fills_with_incorrect_cum_qty_integration():
@@ -416,19 +402,5 @@ def test_partial_fills_with_incorrect_cum_qty_integration():
 
         assert position == 0.0, f"Expected final position=0.0, got {position}"
 
-        print("✓ test_partial_fills_with_incorrect_cum_qty_integration passed")
     finally:
         Path(temp_input).unlink()
-
-
-if __name__ == "__main__":
-    print("Running tests for analyze_events.py...\n")
-    test_reconcile_same_price_with_partial_fills()
-    test_reconcile_different_prices()
-    test_reconcile_single_event()
-    test_is_partial_fill()
-    test_reconcile_no_fill_event()
-    test_partial_fill_realistic()
-    test_partial_fills_with_incorrect_cum_qty()
-    test_partial_fills_with_incorrect_cum_qty_integration()
-    print("\n✅ All tests passed!")

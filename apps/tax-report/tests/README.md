@@ -4,17 +4,17 @@ This directory contains tests to ensure the tax-report processing pipeline works
 
 ## Running Tests
 
-Run all tests:
+From the repository root after `just prepare` and `just install`:
+
 ```bash
-python3 apps/tax-report/tests/test_analyze_events.py
-python3 apps/tax-report/tests/test_balance_tracker.py
-python3 apps/tax-report/tests/test_integration.py
+just test
+just test -k fiscal_year
 ```
 
-Or run them all at once:
-```bash
-for test in apps/tax-report/tests/test_*.py; do python3 "$test"; done
-```
+The suite uses synthetic trades and stubbed exchange rates. For offline
+report generation, run `just test-analyze` first, then
+`just test-balance TEST_POS_OPEN` or `just test-fiscal-report 2023-24`.
+Reports go into `data/trading/alpaca/test/reports/`.
 
 ## Test Coverage
 
@@ -35,6 +35,12 @@ for test in apps/tax-report/tests/test_*.py; do python3 "$test"; done
 - Tests the full pipeline from raw events -> analyzed -> balance tracking
 - Tests quantity consistency across the entire pipeline
 - Verifies that the bug fix works end-to-end
+
+### test_integration_scenarios.py
+- Exercises the test fixture pipeline, splits, and fractional positions.
+
+### test_fiscal_year_report.py
+- Checks year boundaries, disposals, empty inputs, and offline configuration.
 
 ## Known Issues Fixed
 

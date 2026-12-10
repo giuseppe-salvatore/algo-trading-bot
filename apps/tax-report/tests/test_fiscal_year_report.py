@@ -6,8 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-
 from fiscal_year_report import (
     calculate_fy_gains_per_symbol,
     generate_disposals_report,
@@ -126,10 +124,3 @@ def test_report_displays_small_open_position():
         output = Path(directory) / "disposals.txt"
         generate_disposals_report("2023-24", fy_start, fy_end, rows, metadata, str(output))
         assert "0.000000001" in output.read_text()
-
-
-if __name__ == "__main__":
-    test_empty_input_and_explicit_exchange_rate_opt_out()
-    test_cost_basis_trail_and_reversals_at_tax_year_boundary()
-    test_report_displays_small_open_position()
-    print("All fiscal year report tests passed.")
