@@ -22,12 +22,13 @@ jobs:
     - name: Install PDM
       run: |
         python3 -m venv venv
-        ./venv/bin/pip install pdm
+        # Keep the installer compatible with the checked-in lockfiles.
+        ./venv/bin/pip install 'pdm[locked]==2.26.4'
 
     - name: Install dependencies
       run: |
         ./venv/bin/pdm install
-        ./venv/bin/pip install ruff
+        ./venv/bin/pip install ruff==0.14.11
         ./venv/bin/pdm install -p apps/forex --no-self
         ./venv/bin/pdm install -p apps/tax-report --no-self
         ./venv/bin/pdm install -p packages/common --no-self
@@ -45,7 +46,10 @@ jobs:
 
     - name: Run tests
       run: |
-        find apps/tax-report/tests -name "test_*.py" -exec sh -c 'echo "=== Running {} ==="; ./venv/bin/python "{}"; echo ""' \;
+        for test_file in apps/tax-report/tests/test_*.py; do
+          echo "=== Running $test_file ==="
+          ./venv/bin/pdm run -p apps/tax-report python "$test_file"
+        done
       continue-on-error: false
 
     - name: Run test-analyze script
@@ -68,6 +72,7 @@ jobs:
         ./venv/bin/pdm run -p apps/tax-report python apps/tax-report/src/balance_tracker.py TEST_POS_OPEN \
           --input data/trading/alpaca/test/taxable_activities_analyzed.json \
           --splits data/trading/alpaca/test/splits.json \
+          --fx-provider "" \
           --output data/trading/alpaca/test/reports/TEST_POS_OPEN_balance_report.txt
 
     - name: Verify test-balance output exists
