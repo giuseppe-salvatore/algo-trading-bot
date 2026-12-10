@@ -15,6 +15,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from balance_tracker import (
     load_splits,
     resolve_symbol,
 )
+from decimal_utils import as_decimal, report_numbers
 from fx_utils import GBPConversionInfo, get_gbp_conversion_info
 
 try:
@@ -141,7 +143,13 @@ def calculate_fy_gains_per_symbol(
     name_changes_file: str | None = None,
     fx_provider: str | None = None,
     base_currency: str = "USD",
-) -> tuple[dict[str, float], dict[str, float], list[TaxableEventGBP], dict[str, Any]]:
+) -> tuple[
+    dict[str, float],
+    dict[str, float],
+    list[TaxableEventGBP],
+    dict[str, Any],
+    list[dict[str, Any]],
+]:
     """
     Calculate capital gains per symbol for the specified UK Financial Year.
 
@@ -211,7 +219,7 @@ def calculate_fy_gains_per_symbol(
     print(f"Processing {len(events_by_symbol)} unique symbols...")
 
     # Track gains per symbol (only for FY period)
-    gains_by_symbol: dict[str, float] = defaultdict(float)
+    gains_by_symbol: dict[str, Decimal] = defaultdict(Decimal)
     gains_by_symbol_gbp: dict[str, float] = defaultdict(float)
     taxable_events_gbp: list[TaxableEventGBP] = []
     taxable_events_detailed: list[dict[str, Any]] = []
@@ -231,9 +239,9 @@ def calculate_fy_gains_per_symbol(
     # Process each symbol
     for symbol, symbol_events in events_by_symbol.items():
         # Track position state for this symbol
-        position = 0.0
-        cost_basis = 0.0
-        avg_cost = 0.0
+        position = Decimal(0)
+        cost_basis = Decimal(0)
+        avg_cost = Decimal(0)
         last_processed_date: str | None = None
         # Buffer all event rows for this symbol; flush to taxable_events_detailed
         # if symbol has any FY activity (so report includes pre-FY cost-basis trail)
@@ -243,8 +251,8 @@ def calculate_fy_gains_per_symbol(
         # Process ALL events chronologically (from day 0)
         for event in symbol_events:
             side = event.get("side", "").lower()
-            qty = float(event.get("qty", 0))
-            price = float(event.get("price", 0))
+            qty = as_decimal(event.get("qty", 0))
+            price = as_decimal(event.get("price", 0))
             transaction_time = event.get("transaction_time", "")
 
             # Extract date from transaction_time
@@ -302,6 +310,7 @@ def calculate_fy_gains_per_symbol(
                         position += qty
 
                         if position == 0:
+                            cost_basis = 0
                             avg_cost = 0
                         else:
                             avg_cost = abs(cost_basis / position) if position != 0 else 0
@@ -332,7 +341,7 @@ def calculate_fy_gains_per_symbol(
                                     to_currency="GBP",
                                 )
                                 if fx_info_cover:
-                                    profit_gbp_cover = fx_info_cover.convert(short_profit)
+                                    profit_gbp_cover = fx_info_cover.convert(float(short_profit))
                                     gains_by_symbol_gbp[symbol] += profit_gbp_cover
                                     fx_metadata["dates_used"].add(fx_info_cover.rate_date)
                                 else:
@@ -346,7 +355,7 @@ def calculate_fy_gains_per_symbol(
                                 TaxableEventGBP(
                                     symbol=symbol,
                                     transaction_time=transaction_time,
-                                    profit_original=short_profit,
+                                    profit_original=float(short_profit),
                                     profit_gbp=profit_gbp_cover,
                                     fx=fx_info_cover,
                                 )
@@ -434,7 +443,7 @@ def calculate_fy_gains_per_symbol(
                                     to_currency="GBP",
                                 )
                                 if fx_info_sell:
-                                    profit_gbp_sell = fx_info_sell.convert(long_profit)
+                                    profit_gbp_sell = fx_info_sell.convert(float(long_profit))
                                     gains_by_symbol_gbp[symbol] += profit_gbp_sell
                                     fx_metadata["dates_used"].add(fx_info_sell.rate_date)
                                 else:
@@ -448,7 +457,7 @@ def calculate_fy_gains_per_symbol(
                                 TaxableEventGBP(
                                     symbol=symbol,
                                     transaction_time=transaction_time,
-                                    profit_original=long_profit,
+                                    profit_original=float(long_profit),
                                     profit_gbp=profit_gbp_sell,
                                     fx=fx_info_sell,
                                 )
@@ -500,7 +509,7 @@ def calculate_fy_gains_per_symbol(
                         to_currency="GBP",
                     )
                     if fx_info:
-                        profit_gbp = fx_info.convert(profit)
+                        profit_gbp = fx_info.convert(float(profit))
                         gains_by_symbol_gbp[symbol] += profit_gbp
                         fx_metadata["dates_used"].add(fx_info.rate_date)
                     else:
@@ -516,7 +525,7 @@ def calculate_fy_gains_per_symbol(
                     TaxableEventGBP(
                         symbol=symbol,
                         transaction_time=transaction_time,
-                        profit_original=profit,
+                        profit_original=float(profit),
                         profit_gbp=profit_gbp,
                         fx=fx_info,
                     )
@@ -564,11 +573,11 @@ def calculate_fy_gains_per_symbol(
     fx_metadata["missing_rate_dates"] = sorted(fx_metadata["missing_rate_dates"])
 
     return (
-        dict(gains_by_symbol),
+        report_numbers(dict(gains_by_symbol)),
         dict(gains_by_symbol_gbp),
         taxable_events_gbp,
         fx_metadata,
-        taxable_events_detailed,
+        report_numbers(taxable_events_detailed),
     )
 
 

@@ -8,12 +8,14 @@ Each test scenario targets a specific edge case or scenario.
 import json
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from analyze_events import analyze_events
 from balance_tracker import track_balance
+from fiscal_year_report import calculate_fy_gains_per_symbol
 
 
 def get_test_data_path(filename):
@@ -261,6 +263,41 @@ def test_scenario_reverse_short():
         Path(temp_analyzed).unlink()
 
 
+def test_decimal_positions_in_both_reports():
+    """Exact closes stay closed, and genuine fractional holdings remain open."""
+    analyzed = analyze_events(str(get_test_data_path("taxable_activities.json")))
+    splits = str(get_test_data_path("splits.json"))
+    name_changes = str(get_test_data_path("name_changes.json"))
+    scenarios = {
+        "TEST_DECIMAL_CLOSE": (0, "closed", 3.0, 2),
+        "TEST_DECIMAL_SPLIT": (0, "closed", 82.53086422, 3),
+        "TEST_DECIMAL_REMAINDER": (0.000000001, "updated", 2.99999999, 2),
+    }
+
+    with TemporaryDirectory() as directory:
+        input_file = Path(directory) / "analyzed.json"
+        input_file.write_text(json.dumps(analyzed))
+        gains, _, _, _, rows = calculate_fy_gains_per_symbol(
+            None, None, str(input_file), splits, name_changes
+        )
+
+        for symbol, (position, status, profit, num_events) in scenarios.items():
+            balance_rows, _, _ = track_balance(symbol, str(input_file), splits, name_changes)
+            fiscal_rows = [row for row in rows if row["symbol"] == symbol]
+
+            assert len(balance_rows) == num_events, symbol
+            assert len(fiscal_rows) == 2, symbol
+            for row in (balance_rows[-1], fiscal_rows[-1]):
+                assert row["position_after"] == position, symbol
+                assert row["status"] == status, symbol
+                assert row["profit"] == profit, symbol
+            assert gains[symbol] == profit, symbol
+
+        assert (
+            next(row for row in analyzed if row["symbol"] == "TEST_DECIMAL_CLOSE")["qty"] == "0.3"
+        )
+
+
 if __name__ == "__main__":
     print("Running integration scenario tests...\n")
     test_scenario_pos_open()
@@ -270,4 +307,5 @@ if __name__ == "__main__":
     test_scenario_partial_fill()
     test_scenario_reverse_long()
     test_scenario_reverse_short()
+    test_decimal_positions_in_both_reports()
     print("\n✅ All integration scenario tests passed!")
