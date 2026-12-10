@@ -16,7 +16,7 @@ install:
     ./venv/bin/pip install ruff==0.14.11
     @echo "Installing dependencies for each app/package..."
     ./venv/bin/pdm install -p apps/forex --no-self
-    ./venv/bin/pdm install -p apps/tax-report --no-self
+    ./venv/bin/pdm install -p apps/tax-report --no-self --group test
     ./venv/bin/pdm install -p packages/common --no-self
     ./venv/bin/pdm install -p packages/exchange_rate --no-self
     ./venv/bin/pdm install -p packages/alpaca-api --no-self

@@ -30,7 +30,7 @@ jobs:
         ./venv/bin/pdm install
         ./venv/bin/pip install ruff==0.14.11
         ./venv/bin/pdm install -p apps/forex --no-self
-        ./venv/bin/pdm install -p apps/tax-report --no-self
+        ./venv/bin/pdm install -p apps/tax-report --no-self --group test
         ./venv/bin/pdm install -p packages/common --no-self
         ./venv/bin/pdm install -p packages/exchange_rate --no-self
         ./venv/bin/pdm install -p packages/alpaca-api --no-self
@@ -86,10 +86,11 @@ jobs:
 
     - name: Run test-fiscal-report script
       run: |
-        ./venv/bin/pdm run -p apps/tax-report python apps/tax-report/src/fiscal_year_report.py 2023-24 \
+        fiscal_year=2023-24
+        ./venv/bin/pdm run -p apps/tax-report python apps/tax-report/src/fiscal_year_report.py "$fiscal_year" \
           --input data/trading/alpaca/test/taxable_activities_analyzed.json \
           --splits data/trading/alpaca/test/splits.json \
           --name-changes data/trading/alpaca/test/name_changes.json \
           --fx-provider "" \
           --output-dir data/trading/alpaca/test/reports
-        test -s data/trading/alpaca/test/reports/FY_2023-24_capital_gains_report.USD.json
+        test -s "data/trading/alpaca/test/reports/FY_${fiscal_year}_capital_gains_report.USD.json"

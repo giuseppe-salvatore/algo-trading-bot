@@ -1266,7 +1266,8 @@ def main():
         help=(
             "Exchange rate provider to use for GBP conversion. "
             "Precedence: --fx-provider > TAX_REPORT_FX_PROVIDER env var > "
-            "config/exchange_rates.json default_provider > 'exchangerate_api'."
+            "config/exchange_rates.json default_provider > 'exchangerate_api'. "
+            "Pass an empty value to disable conversion."
         ),
     )
 
