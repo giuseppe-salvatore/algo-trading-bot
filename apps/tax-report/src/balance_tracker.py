@@ -15,9 +15,11 @@ import os
 import sys
 from collections import defaultdict
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from decimal_utils import as_decimal, load_trade_events, report_numbers
 from fx_utils import GBPConversionInfo, get_gbp_conversion_info
 
 try:
@@ -62,7 +64,7 @@ def load_splits(splits_file: str) -> dict[str, list[dict[str, Any]]]:
     """
     try:
         with open(splits_file) as f:
-            all_splits = json.load(f)
+            all_splits = json.load(f, parse_float=Decimal)
     except FileNotFoundError:
         print(
             f"Warning: Splits file {splits_file} not found. Continuing without split adjustments."
@@ -100,9 +102,9 @@ def load_splits(splits_file: str) -> dict[str, list[dict[str, Any]]]:
                 from_start = description.find("From QTY:") + len("From QTY:")
                 from_end = description.find(",", from_start)
                 if from_end == -1:
-                    from_end = description.find(" ", from_start)
+                    from_end = len(description)
                 from_qty_str = description[from_start:from_end].strip()
-                from_qty = float(from_qty_str)
+                from_qty = as_decimal(from_qty_str)
 
                 # Extract to_qty
                 to_start = description.find("To QTY:") + len("To QTY:")
@@ -110,11 +112,11 @@ def load_splits(splits_file: str) -> dict[str, list[dict[str, Any]]]:
                 if to_end == -1:
                     to_end = len(description)
                 to_qty_str = description[to_start:to_end].strip()
-                to_qty = float(to_qty_str)
-            except (ValueError, IndexError):
+                to_qty = as_decimal(to_qty_str)
+            except (InvalidOperation, ValueError, IndexError):
                 # Fallback: find corresponding REMOVE/ADD pair
                 if "REMOVE" in description:
-                    from_qty = abs(float(split.get("qty", 0)))
+                    from_qty = abs(as_decimal(split.get("qty", 0)))
                     # Try to find corresponding ADD entry
                     for other_split in all_splits:
                         if (
@@ -122,10 +124,10 @@ def load_splits(splits_file: str) -> dict[str, list[dict[str, Any]]]:
                             and other_split.get("date") == split_date
                             and "ADD" in other_split.get("description", "")
                         ):
-                            to_qty = float(other_split.get("qty", 0))
+                            to_qty = as_decimal(other_split.get("qty", 0))
                             break
                 elif "ADD" in description:
-                    to_qty = float(split.get("qty", 0))
+                    to_qty = as_decimal(split.get("qty", 0))
                     # Try to find corresponding REMOVE entry
                     for other_split in all_splits:
                         if (
@@ -133,7 +135,7 @@ def load_splits(splits_file: str) -> dict[str, list[dict[str, Any]]]:
                             and other_split.get("date") == split_date
                             and "REMOVE" in other_split.get("description", "")
                         ):
-                            from_qty = abs(float(other_split.get("qty", 0)))
+                            from_qty = abs(as_decimal(other_split.get("qty", 0)))
                             break
 
         # If we couldn't parse, skip this split
@@ -150,7 +152,7 @@ def load_splits(splits_file: str) -> dict[str, list[dict[str, Any]]]:
         # Use absolute values to handle negative quantities in descriptions
         from_qty_abs = abs(from_qty)
         to_qty_abs = abs(to_qty)
-        split_ratio = to_qty_abs / from_qty_abs if from_qty_abs != 0 else 1.0
+        split_ratio = to_qty_abs / from_qty_abs
 
         # Only process ADD entries (or if we have both quantities)
         if "ADD" in description or (from_qty and to_qty):
@@ -172,14 +174,14 @@ def load_splits(splits_file: str) -> dict[str, list[dict[str, Any]]]:
 
 
 def apply_splits(
-    position: float,
-    cost_basis: float,
-    avg_cost: float,
+    position: Decimal | int,
+    cost_basis: Decimal | int,
+    avg_cost: Decimal | int,
     symbol: str,
     current_date: str,
     splits_by_symbol: dict[str, list[dict[str, Any]]],
     last_processed_date: str | None = None,
-) -> tuple[float, float, float, list[dict[str, Any]]]:
+) -> tuple[Decimal | int, Decimal | int, Decimal | int, list[dict[str, Any]]]:
     """
     Apply any splits that occurred between last_processed_date and current_date.
 
@@ -231,12 +233,11 @@ def apply_splits(
             from_qty = split["from_qty"]
             to_qty = split["to_qty"]
 
-            # Apply this split
-            position = position * ratio
-            # Cost basis stays the same (total value doesn't change)
-            # Average cost changes: new_avg_cost = old_avg_cost / ratio
-            if ratio > 0:
-                avg_cost = avg_cost / ratio
+            # Multiply before dividing so a recurring ratio does not round
+            # a position that should match the broker's post-split quantity.
+            position = position * to_qty / from_qty
+            if position:
+                avg_cost = abs(cost_basis / position)
 
             # Store split information
             applied_splits.append(
@@ -493,8 +494,7 @@ def track_balance(
 
     # Load analyzed events
     print(f"Loading events from {input_file}...")
-    with open(input_file) as f:
-        all_events = json.load(f)
+    all_events = load_trade_events(input_file)
 
     # Filter events for all related symbols (old and new names)
     symbol_events = [
@@ -529,18 +529,18 @@ def track_balance(
         print(f"Loaded splits for {len(splits_by_symbol)} symbols")
 
     # Track position
-    position = 0.0  # Current position quantity
-    cost_basis = 0.0  # Total cost basis
-    avg_cost = 0.0  # Average cost per share
-    accumulated_gains = 0.0  # Running total of profits from closed positions
+    position = Decimal(0)  # Current position quantity
+    cost_basis = Decimal(0)  # Total cost basis
+    avg_cost = Decimal(0)  # Average cost per share
+    accumulated_gains = Decimal(0)  # Running total of profits from closed positions
     last_processed_date: str | None = None
 
     processed_events = []
 
     for event in symbol_events:
         side = event.get("side", "").lower()
-        qty = float(event.get("qty", 0))
-        price = float(event.get("price", 0))
+        qty = as_decimal(event.get("qty", 0))
+        price = as_decimal(event.get("price", 0))
         transaction_time = event.get("transaction_time", "")
 
         # Extract date from transaction_time (format: YYYY-MM-DDTHH:MM:SSZ)
@@ -623,6 +623,7 @@ def track_balance(
 
                     if position == 0:
                         # Fully covered
+                        cost_basis = 0
                         avg_cost = 0
                         status = "closed"
                         status_icon = "🔴"
@@ -914,7 +915,7 @@ def track_balance(
             }
         )
 
-    return processed_events, latest_symbol, name_change_history
+    return report_numbers(processed_events), latest_symbol, name_change_history
 
 
 def generate_report(
@@ -1307,11 +1308,9 @@ def main():
     # Resolve FX provider with same precedence as fiscal_year_report
     env_fx_provider = os.getenv("TAX_REPORT_FX_PROVIDER")
     if args.fx_provider is not None:
-        # Handle empty string from CLI as explicit None (disable GBP conversion)
-        resolved_fx_provider = args.fx_provider.strip() if args.fx_provider.strip() else None
-    elif env_fx_provider:
-        # Handle empty string from env var as explicit None
-        resolved_fx_provider = env_fx_provider.strip() if env_fx_provider.strip() else None
+        resolved_fx_provider = args.fx_provider.strip() or None
+    elif env_fx_provider is not None:
+        resolved_fx_provider = env_fx_provider.strip() or None
     else:
         resolved_fx_provider = get_default_provider()
 

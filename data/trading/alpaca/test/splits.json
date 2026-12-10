@@ -48,6 +48,18 @@
         "qty": "10",
         "price": "300.00",
         "status": "executed"
+    },
+    {
+        "id": "test-decimal-split-add",
+        "activity_type": "SPLIT",
+        "activity_sub_type": "RSPLIT",
+        "date": "2024-04-02",
+        "created_at": "2024-04-02T10:00:00Z",
+        "net_amount": "0",
+        "description": "ADD, From QTY:-37, To QTY:5.123456789, Position Value:185.00",
+        "symbol": "TEST_DECIMAL_SPLIT",
+        "qty": "5.123456789",
+        "price": "0",
+        "status": "executed"
     }
 ]
-

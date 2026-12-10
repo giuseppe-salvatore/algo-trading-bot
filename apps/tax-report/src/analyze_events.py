@@ -14,8 +14,11 @@ import json
 import sys
 from collections import defaultdict
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+from decimal_utils import as_decimal, load_trade_events, report_numbers
 
 
 def is_partial_fill(event: dict[str, Any]) -> bool:
@@ -50,8 +53,8 @@ def reconcile_events(events: list[dict[str, Any]]) -> dict[str, Any]:
     earliest_event = sorted_events[0]
 
     # Get prices and quantities
-    prices = [float(e.get("price", 0)) for e in sorted_events]
-    qtys = [float(e.get("qty", 0)) for e in sorted_events]
+    prices = [as_decimal(e.get("price", 0)) for e in sorted_events]
+    qtys = [as_decimal(e.get("qty", 0)) for e in sorted_events]
 
     # Check if all prices are the same
     if len(set(prices)) == 1:
@@ -61,10 +64,10 @@ def reconcile_events(events: list[dict[str, Any]]) -> dict[str, Any]:
             # Use the fill event with the highest cum_qty (should be the final fill)
             # Sort fill events by cum_qty to get the one with the total
             fill_events_by_cum_qty = sorted(
-                fill_events, key=lambda x: float(x.get("cum_qty", 0)), reverse=True
+                fill_events, key=lambda x: as_decimal(x.get("cum_qty", 0)), reverse=True
             )
             fill_event = fill_events_by_cum_qty[0].copy()
-            final_cum_qty = float(fill_event.get("cum_qty", fill_event.get("qty", 0)))
+            final_cum_qty = as_decimal(fill_event.get("cum_qty", fill_event.get("qty", 0)))
             fill_event["qty"] = str(final_cum_qty)
             fill_event["cum_qty"] = str(final_cum_qty)
             return fill_event
@@ -72,7 +75,7 @@ def reconcile_events(events: list[dict[str, Any]]) -> dict[str, Any]:
             # No fill events, only partial fills
             # Use sum of qty values instead of last event's cum_qty
             # because cum_qty can be incorrect in partial fill data
-            total_qty = sum(float(e.get("qty", 0)) for e in sorted_events)
+            total_qty = sum(qtys)
             last_event = sorted_events[-1].copy()
             final_cum_qty = total_qty  # Use sum of qty values, not last event's cum_qty
             last_event["qty"] = str(final_cum_qty)
@@ -86,14 +89,14 @@ def reconcile_events(events: list[dict[str, Any]]) -> dict[str, Any]:
     # Get final cum_qty (should be the MAXIMUM cum_qty from all events, not just the last)
     # The last event might not have the highest cum_qty if events are out of order
     all_cum_qtys = [
-        float(e.get("cum_qty", e.get("qty", 0)))
+        as_decimal(e.get("cum_qty", e.get("qty", 0)))
         for e in sorted_events
         if e.get("cum_qty") or e.get("qty")
     ]
     final_cum_qty = (
         max(all_cum_qtys)
         if all_cum_qtys
-        else float(sorted_events[-1].get("cum_qty", sorted_events[-1].get("qty", 0)))
+        else as_decimal(sorted_events[-1].get("cum_qty", sorted_events[-1].get("qty", 0)))
     )
 
     # Calculate weighted average price
@@ -139,8 +142,13 @@ def analyze_events(input_file: str) -> list[dict[str, Any]]:
 
     # Load the JSON file
     print(f"Loading events from {input_file}...")
-    with open(input_file) as f:
-        events = json.load(f)
+    events = load_trade_events(input_file)
+    for event in events:
+        # Broker trade values and reconciled values use decimal strings.
+        for field in ("price", "qty", "cum_qty"):
+            value = event.get(field)
+            if isinstance(value, Decimal):
+                event[field] = str(value)
 
     print(f"Loaded {len(events)} events")
 
@@ -170,7 +178,7 @@ def analyze_events(input_file: str) -> list[dict[str, Any]]:
 
     print(f"Processed {len(processable_events)} processable events")
 
-    return processable_events
+    return report_numbers(processable_events)
 
 
 def main():
