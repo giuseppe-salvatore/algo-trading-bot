@@ -106,6 +106,20 @@ Both report commands write to `data/trading/alpaca/test/reports/` and
 disable exchange rate lookups. Run the analyser first to create the
 test input. GitHub Actions runs the tests and these report checks.
 
+## Security checks
+
+- `just lint` runs Ruff, including its Python security rules.
+- `just audit-dependencies` uses [OSV-Scanner](https://github.com/google/osv-scanner)
+  to check the versions in the tracked PDM lockfiles. It queries the public
+  Open Source Vulnerabilities database.
+- `just scan-secrets` uses [Gitleaks](https://github.com/gitleaks/gitleaks)
+  to scan the contents of the current commit and redact findings. The scan
+  covers the committed files, without reading untracked local files.
+
+Install the two scanners on your command path to use the local recipes.
+GitHub runs them on pull requests and on pushes to `main`, `develop`,
+`feat/` and `fix/` branches. A weekly run checks for newly published advisories.
+
 ## Project Structure
 
 ```
