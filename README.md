@@ -117,8 +117,8 @@ test input. GitHub Actions runs the tests and these report checks.
   covers the committed files, without reading untracked local files.
 
 Install the two scanners on your command path to use the local recipes.
-GitHub runs them on pull requests, on pushes to the main branches, and
-weekly to catch newly published advisories.
+GitHub runs them on pull requests and on pushes to `main`, `develop`,
+`feat/` and `fix/` branches. A weekly run checks for newly published advisories.
 
 ## Project Structure
 

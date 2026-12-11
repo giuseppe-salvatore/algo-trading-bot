@@ -20,6 +20,7 @@ case "${1:-}" in
     snapshot=$(mktemp -d)
     trap 'rm -rf -- "$snapshot"' EXIT
     git archive HEAD | tar -x -C "$snapshot"
+    # Gitleaks interprets 100 as a percentage. Redact the entire secret.
     gitleaks dir --redact=100 --no-banner "$snapshot"
     ;;
   *)
